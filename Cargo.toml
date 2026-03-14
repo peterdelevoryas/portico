@@ -1,6 +1,6 @@
 [package]
 name = "portico"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Managed SSH bridge, jumphost bootstrap, and SSH routing CLI"
 license = "MIT"

@@ -15,6 +15,7 @@ use crate::layout::PorticoPaths;
 const SSH_BINARY: &str = "ssh";
 const SSH_KEYGEN_BINARY: &str = "ssh-keygen";
 const SSH_KEYSCAN_BINARY: &str = "ssh-keyscan";
+const SSH_CONTROL_PERSIST: &str = "yes";
 
 pub fn ensure_local_keypair(paths: &PorticoPaths, profile_name: &str) -> Result<()> {
     let private_key = paths.profile_private_key_path(profile_name);
@@ -121,7 +122,7 @@ pub fn ensure_control_master(
         .arg("-S")
         .arg(&socket_path)
         .arg("-o")
-        .arg("ControlPersist=8h")
+        .arg(format!("ControlPersist={SSH_CONTROL_PERSIST}"))
         .arg("-o")
         .arg("ServerAliveInterval=30")
         .arg("-o")
@@ -545,7 +546,11 @@ mod tests {
     #[test]
     fn remote_bootstrap_script_manages_pidfile_explicitly() {
         let script = render_remote_bootstrap_script(&sample_profile(), "ssh-ed25519 AAAATEST");
-        assert!(script.contains("nohup \"$SSHD_BIN\" -D -f \"$CONFIG\" -E \"$LOGFILE\" >/dev/null 2>&1 &"));
+        assert!(
+            script.contains(
+                "nohup \"$SSHD_BIN\" -D -f \"$CONFIG\" -E \"$LOGFILE\" >/dev/null 2>&1 &"
+            )
+        );
         assert!(script.contains("echo \"$new_pid\" > \"$PIDFILE\""));
         assert!(script.contains("cleanup_listener"));
         assert!(!script.contains("UsePAM no"));

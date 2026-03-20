@@ -413,13 +413,17 @@ fn render_remote_bootstrap_script(profile: &ProfileConfig, public_key: &str) -> 
             "  fi\n",
             "  listener_comm=\"$(ps -o comm= -p \"$listener_pid\" 2>/dev/null | tr -d ' ' || true)\"\n",
             "  listener_args=\"$(ps -o args= -p \"$listener_pid\" 2>/dev/null || true)\"\n",
-            "  case \"$listener_comm:$listener_args\" in\n",
-            "    sshd:*|*:$SSHD_BIN* )\n",
+            "  if [ \"$listener_comm\" != \"sshd\" ]; then\n",
+            "    echo \"port $PORT already in use by: $(describe_pid \\\"$listener_pid\\\")\" >&2\n",
+            "    exit 1\n",
+            "  fi\n",
+            "  case \"$listener_args\" in\n",
+            "    *\"$CONFIG\"*|*\"$STATE_DIR\"* )\n",
             "      kill \"$listener_pid\" 2>/dev/null || true\n",
             "      sleep 1\n",
             "      ;;\n",
             "    *)\n",
-            "      echo \"port $PORT already in use by: $(describe_pid \\\"$listener_pid\\\")\" >&2\n",
+            "      echo \"port $PORT already in use by another managed sshd: $(describe_pid \\\"$listener_pid\\\")\" >&2\n",
             "      exit 1\n",
             "      ;;\n",
             "  esac\n",
@@ -456,7 +460,10 @@ fn render_remote_bootstrap_script(profile: &ProfileConfig, public_key: &str) -> 
             "AllowAgentForwarding no\n",
             "AllowTcpForwarding yes\n",
             "PermitTunnel no\n",
+            "UsePAM no\n",
             "PrintMotd no\n",
+            "PrintLastLog no\n",
+            "PidFile $PIDFILE\n",
             "Subsystem sftp internal-sftp\n",
             "EOF\n",
             "chmod 600 \"$CONFIG\"\n",
@@ -553,7 +560,9 @@ mod tests {
         );
         assert!(script.contains("echo \"$new_pid\" > \"$PIDFILE\""));
         assert!(script.contains("cleanup_listener"));
-        assert!(!script.contains("UsePAM no"));
-        assert!(!script.contains("PidFile $PIDFILE"));
+        assert!(script.contains("UsePAM no"));
+        assert!(script.contains("PrintLastLog no"));
+        assert!(script.contains("PidFile $PIDFILE"));
+        assert!(script.contains("another managed sshd"));
     }
 }

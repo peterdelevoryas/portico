@@ -5,8 +5,8 @@ mod daemon;
 mod launchd;
 mod layout;
 mod managed_ssh;
-mod proxy;
 mod progress;
+mod proxy;
 mod ssh;
 
 use anyhow::Result;

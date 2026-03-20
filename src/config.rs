@@ -5,12 +5,13 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::args::{
-    DEFAULT_JUMP_HOST_ALIAS, DEFAULT_PROFILE_NAME, DEFAULT_REMOTE_SSHD_PORT,
-    DEFAULT_HOST_IDENTITY_FILE, DEFAULT_HOST_USER, SetupArgs,
+    DEFAULT_HOST_IDENTITY_FILE, DEFAULT_HOST_USER, DEFAULT_JUMP_HOST_ALIAS, DEFAULT_PROFILE_NAME,
+    DEFAULT_REMOTE_SSHD_PORT, SetupArgs,
 };
 use crate::layout::PorticoPaths;
 
 const CONFIG_VERSION: u32 = 1;
+const ASSIGNED_REMOTE_SSHD_PORT_WINDOW: u16 = 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PorticoConfigFile {
@@ -243,6 +244,13 @@ pub fn normalize_jump_host_alias(value: &str) -> String {
     normalized.to_owned()
 }
 
+pub fn assigned_remote_sshd_port(remote_state_dir: &str) -> u16 {
+    let identity = format!("portico:{}", remote_state_dir.trim());
+    let offset = (stable_hash64(&identity) % u64::from(ASSIGNED_REMOTE_SSHD_PORT_WINDOW)) as u16;
+    // Preserve the legacy shared default port as an unmigrated sentinel.
+    DEFAULT_REMOTE_SSHD_PORT + offset.max(1)
+}
+
 fn render_template(template: &str, tunnel: &TunnelConfig) -> String {
     template
         .replace("{name}", &tunnel.name)
@@ -266,6 +274,15 @@ fn default_outer_port() -> u16 {
 
 fn default_remote_sshd_port() -> u16 {
     DEFAULT_REMOTE_SSHD_PORT
+}
+
+fn stable_hash64(value: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in value.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 fn default_jump_host_alias() -> String {
@@ -326,13 +343,17 @@ mod tests {
     #[test]
     fn normalize_jump_host_alias_uses_default_for_blank_values() {
         assert_eq!(normalize_jump_host_alias(""), DEFAULT_JUMP_HOST_ALIAS);
+        assert_eq!(normalize_jump_host_alias("  "), DEFAULT_JUMP_HOST_ALIAS);
+        assert_eq!(normalize_jump_host_alias("manual-jump"), "manual-jump");
+    }
+
+    #[test]
+    fn assigned_remote_sshd_port_is_stable_and_non_legacy() {
+        let assigned = assigned_remote_sshd_port(".portico-jumphost/devvm");
+        assert_ne!(assigned, DEFAULT_REMOTE_SSHD_PORT);
         assert_eq!(
-            normalize_jump_host_alias("  "),
-            DEFAULT_JUMP_HOST_ALIAS
-        );
-        assert_eq!(
-            normalize_jump_host_alias("manual-jump"),
-            "manual-jump"
+            assigned,
+            assigned_remote_sshd_port(".portico-jumphost/devvm")
         );
     }
 

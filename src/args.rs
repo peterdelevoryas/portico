@@ -112,7 +112,13 @@ pub struct SetupArgs {
     pub outer_user: String,
 
     /// SSH port for the jump host.
-    #[arg(long = "jump-port", alias = "outer-port", alias = "jump-host-port", value_name = "JUMP_PORT", default_value_t = 22)]
+    #[arg(
+        long = "jump-port",
+        alias = "outer-port",
+        alias = "jump-host-port",
+        value_name = "JUMP_PORT",
+        default_value_t = 22
+    )]
     pub outer_port: u16,
 
     /// Preferred local jumphost listener port.

@@ -144,7 +144,7 @@ fn render_jumphost_block(
     let private_key = paths.profile_private_key_path(profile_name);
     let known_hosts = paths.profile_known_hosts_path(profile_name);
     format!(
-        "Host {}\n  HostName 127.0.0.1\n  Port {}\n  User {}\n  IdentityFile {}\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile {}\n  ControlMaster auto\n  ControlPersist {SSH_CONTROL_PERSIST}\n  ControlPath {}/%h\n",
+        "Host {}\n  HostName 127.0.0.1\n  Port {}\n  User {}\n  IdentityFile {}\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile {}\n  ControlMaster auto\n  ControlPersist {SSH_CONTROL_PERSIST}\n  ControlPath {}/%n\n",
         profile.jump_host_alias,
         profile.local_jump_port,
         profile.outer_user,
@@ -166,7 +166,7 @@ fn render_alias_block(
         .as_deref()
         .unwrap_or(profile.host_identity_file.as_str());
     format!(
-        "Host {alias}\n  HostName {}\n  User {user}\n  ProxyCommand {} proxy stdio --target %h --port %p\n  IdentitiesOnly yes\n  IdentityFile {identity_file}\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  ControlMaster auto\n  ControlPersist {SSH_CONTROL_PERSIST}\n  ControlPath ~/.ssh/control/%h\n",
+        "Host {alias}\n  HostName {}\n  User {user}\n  ProxyCommand {} proxy stdio --target %h --port %p\n  IdentitiesOnly yes\n  IdentityFile {identity_file}\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  ControlMaster auto\n  ControlPersist {SSH_CONTROL_PERSIST}\n  ControlPath ~/.ssh/control/%n\n",
         cfg.host_name,
         binary_path.display(),
     )
@@ -186,7 +186,7 @@ fn render_proxy_pattern_block(
         .as_deref()
         .unwrap_or(profile.host_identity_file.as_str());
     format!(
-        "Host {}\n  User {user}\n  ProxyCommand {} proxy stdio --target %h --port %p\n  IdentitiesOnly yes\n  IdentityFile {identity_file}\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  ControlMaster auto\n  ControlPersist {SSH_CONTROL_PERSIST}\n  ControlPath ~/.ssh/control/%h\n",
+        "Host {}\n  User {user}\n  ProxyCommand {} proxy stdio --target %h --port %p\n  IdentitiesOnly yes\n  IdentityFile {identity_file}\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  ControlMaster auto\n  ControlPersist {SSH_CONTROL_PERSIST}\n  ControlPath ~/.ssh/control/%n\n",
         proxy_pattern.pattern,
         binary_path.display(),
     )
@@ -282,6 +282,7 @@ mod tests {
         assert!(rendered.contains("Host jumphost"));
         assert!(rendered.contains("Host devbox"));
         assert!(rendered.contains("Host *.internal.example"));
+        assert!(rendered.contains("ControlPath ~/.ssh/control/%n"));
         assert!(rendered.contains("/usr/local/bin/portico proxy stdio --target %h --port %p"));
     }
 

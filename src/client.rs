@@ -8,13 +8,15 @@ use nix::unistd::geteuid;
 use serde::Serialize;
 
 use crate::args::{
-    Args, Command as PorticoCommand, DEFAULT_LOCAL_JUMP_PORT, DaemonCommand, DoctorArgs,
-    EnvArgs, EnvCommand, EnvTunnelArgs, ProfileArgs, ProxyCommand, ProxyStdioArgs, SetupArgs,
-    SshAliasAddArgs, SshAliasCommand, SshAliasListArgs, SshAliasRemoveArgs, StatusArgs,
-    TunnelAddArgs, TunnelArgs, TunnelCommand, TunnelListArgs, TunnelNameArgs,
+    Args, Command as PorticoCommand, DEFAULT_LOCAL_JUMP_PORT, DEFAULT_REMOTE_SSHD_PORT,
+    DaemonCommand, DoctorArgs, EnvArgs, EnvCommand, EnvTunnelArgs, ProfileArgs, ProxyCommand,
+    ProxyStdioArgs, SetupArgs, SshAliasAddArgs, SshAliasCommand, SshAliasListArgs,
+    SshAliasRemoveArgs, StatusArgs, TunnelAddArgs, TunnelArgs, TunnelCommand, TunnelListArgs,
+    TunnelNameArgs,
 };
 use crate::config::{
-    AliasConfig, PorticoConfigFile, ProfileConfig, TunnelConfig, write_atomic_text,
+    AliasConfig, PorticoConfigFile, ProfileConfig, TunnelConfig, assigned_remote_sshd_port,
+    write_atomic_text,
 };
 use crate::daemon;
 use crate::launchd::{LaunchdService, render_plist};
@@ -55,7 +57,9 @@ async fn handle_setup(args: &Args, paths: &PorticoPaths, command: &SetupArgs) ->
     let mut effective = command.normalized();
     let existing_profile = config.profiles.get(&command.profile);
     let preferred_local_jump_port = match existing_profile {
-        Some(profile) if command.local_jump_port == DEFAULT_LOCAL_JUMP_PORT => profile.local_jump_port,
+        Some(profile) if command.local_jump_port == DEFAULT_LOCAL_JUMP_PORT => {
+            profile.local_jump_port
+        }
         _ => command.local_jump_port,
     };
     effective.local_jump_port = match existing_profile {
@@ -70,6 +74,8 @@ async fn handle_setup(args: &Args, paths: &PorticoPaths, command: &SetupArgs) ->
     };
     effective.remote_state_dir =
         crate::config::normalize_remote_state_dir(&command.profile, &command.remote_state_dir);
+    effective.remote_sshd_port =
+        selected_remote_sshd_port(command, existing_profile, &effective.remote_state_dir);
     config.ensure_profile(&command.profile, &effective);
     config.save(paths)?;
 
@@ -102,7 +108,8 @@ async fn handle_setup(args: &Args, paths: &PorticoPaths, command: &SetupArgs) ->
 }
 
 async fn handle_up(paths: &PorticoPaths, command: &ProfileArgs) -> Result<()> {
-    let config = PorticoConfigFile::load(paths)?;
+    let mut config = PorticoConfigFile::load(paths)?;
+    migrate_legacy_remote_sshd_port(paths, &mut config, &command.profile)?;
     let mut progress = ProgressReporter::new(repair_step_count(config.profile(&command.profile)?));
     repair_profile_for_profile_only(paths, &config, &command.profile, true, Some(&mut progress))
         .await?;
@@ -130,6 +137,7 @@ async fn handle_status(paths: &PorticoPaths, command: &StatusArgs) -> Result<()>
 async fn handle_doctor(args: &Args, paths: &PorticoPaths, command: &DoctorArgs) -> Result<()> {
     let mut config = PorticoConfigFile::load(paths)?;
     if command.fix {
+        migrate_legacy_remote_sshd_port(paths, &mut config, &command.profile.profile)?;
         repair_profile(args, paths, &config, &command.profile.profile, true, None).await?;
         config = PorticoConfigFile::load(paths)?;
     }
@@ -321,7 +329,8 @@ fn handle_ssh_alias_remove(
 }
 
 async fn handle_proxy_stdio(paths: &PorticoPaths, command: &ProxyStdioArgs) -> Result<()> {
-    let config = PorticoConfigFile::load(paths)?;
+    let mut config = PorticoConfigFile::load(paths)?;
+    migrate_legacy_remote_sshd_port(paths, &mut config, &command.profile)?;
     repair_profile_for_profile_only(paths, &config, &command.profile, true, None).await?;
     let profile = config.profile(&command.profile)?;
     run_ssh_proxy(
@@ -356,8 +365,14 @@ async fn repair_profile(
                     ensure_daemon_running(paths),
                 )
                 .await?;
-            repair_profile_for_profile_only(paths, config, profile_name, interactive, Some(progress))
-                .await
+            repair_profile_for_profile_only(
+                paths,
+                config,
+                profile_name,
+                interactive,
+                Some(progress),
+            )
+            .await
         }
         None => {
             install_managed_ssh(paths, config, profile_name, &current_exe)?;
@@ -419,9 +434,11 @@ async fn repair_profile_for_profile_only(
                 StepStyle::Spinner,
                 || ensure_tunnel_forward(paths, profile_name, profile, &jump_tunnel),
             )?;
-            progress.run_step("Bootstrapping remote sshd service", StepStyle::Spinner, || {
-                bootstrap_remote_jumphost(paths, profile_name, profile)
-            })?;
+            progress.run_step(
+                "Bootstrapping remote sshd service",
+                StepStyle::Spinner,
+                || bootstrap_remote_jumphost(paths, profile_name, profile),
+            )?;
             progress.run_step(
                 format!("Recording host key for {}", profile.jump_host_alias),
                 StepStyle::Spinner,
@@ -526,6 +543,7 @@ async fn build_status(
         jumphost: JumpHostStatus {
             alias: profile.jump_host_alias.clone(),
             local_port: profile.local_jump_port,
+            remote_port: profile.remote_sshd_port,
             listener_ready: jumphost_listener,
             ssh_ready: jumphost_ready,
             private_key: paths
@@ -611,7 +629,10 @@ async fn build_doctor(
         "jumphost_listener",
         status.jumphost.listener_ready,
         true,
-        format!("127.0.0.1:{}", status.jumphost.local_port),
+        format!(
+            "127.0.0.1:{} -> 127.0.0.1:{}",
+            status.jumphost.local_port, status.jumphost.remote_port
+        ),
     ));
     checks.push(doctor_check(
         "jumphost_ssh",
@@ -728,8 +749,43 @@ fn jumphost_tunnel(profile: &ProfileConfig) -> TunnelConfig {
     }
 }
 
+fn selected_remote_sshd_port(
+    command: &SetupArgs,
+    existing_profile: Option<&ProfileConfig>,
+    remote_state_dir: &str,
+) -> u16 {
+    if command.remote_sshd_port != DEFAULT_REMOTE_SSHD_PORT {
+        return command.remote_sshd_port;
+    }
+    match existing_profile {
+        Some(profile) if profile.remote_sshd_port != DEFAULT_REMOTE_SSHD_PORT => {
+            profile.remote_sshd_port
+        }
+        _ => assigned_remote_sshd_port(remote_state_dir),
+    }
+}
+
+fn migrate_legacy_remote_sshd_port(
+    paths: &PorticoPaths,
+    config: &mut PorticoConfigFile,
+    profile_name: &str,
+) -> Result<()> {
+    let Some(profile) = config.profiles.get_mut(profile_name) else {
+        return Ok(());
+    };
+    if profile.remote_sshd_port != DEFAULT_REMOTE_SSHD_PORT {
+        return Ok(());
+    }
+    profile.remote_sshd_port = assigned_remote_sshd_port(&profile.remote_state_dir);
+    config.save(paths)
+}
+
 fn repair_step_count(profile: &ProfileConfig) -> usize {
-    5 + profile.tunnels.iter().filter(|tunnel| tunnel.auto_start).count()
+    5 + profile
+        .tunnels
+        .iter()
+        .filter(|tunnel| tunnel.auto_start)
+        .count()
 }
 
 fn setup_step_count(profile: &ProfileConfig) -> usize {
@@ -806,6 +862,7 @@ impl StatusOutput {
             jumphost: JumpHostStatus {
                 alias: String::new(),
                 local_port: 0,
+                remote_port: 0,
                 listener_ready: false,
                 ssh_ready: false,
                 private_key: String::new(),
@@ -842,6 +899,7 @@ struct OuterStatus {
 struct JumpHostStatus {
     alias: String,
     local_port: u16,
+    remote_port: u16,
     listener_ready: bool,
     ssh_ready: bool,
     private_key: String,

@@ -15,8 +15,7 @@ const DEFAULT_SPINNER_STYLE: SpinnerStyle = SpinnerStyle::Arc;
 const SPINNER_FRAMES_CIRCLE: &[&str] = &["◐", "◓", "◑", "◒"];
 const SPINNER_FRAMES_ARC: &[&str] = &["◜", "◠", "◝", "◞", "◡", "◟"];
 const SPINNER_FRAMES_PIPE: &[&str] = &["┤", "┘", "┴", "└", "├", "┌", "┬", "┐"];
-const SPINNER_FRAMES_BRAILLE: &[&str] =
-    &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const SPINNER_FRAMES_BRAILLE: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 #[derive(Clone, Copy)]
 pub enum StepStyle {
@@ -68,7 +67,12 @@ impl ProgressReporter {
         }
     }
 
-    pub fn run_step<T, F>(&mut self, message: impl Into<String>, style: StepStyle, f: F) -> Result<T>
+    pub fn run_step<T, F>(
+        &mut self,
+        message: impl Into<String>,
+        style: StepStyle,
+        f: F,
+    ) -> Result<T>
     where
         F: FnOnce() -> Result<T>,
     {
@@ -262,7 +266,10 @@ fn render_tty_line(
     newline: bool,
 ) -> io::Result<()> {
     let width = terminal_width();
-    let content = fit_to_width(&format!(" {symbol} [{index}/{total_steps}] {message}"), width);
+    let content = fit_to_width(
+        &format!(" {symbol} [{index}/{total_steps}] {message}"),
+        width,
+    );
     let chars: Vec<char> = content.chars().collect();
     let fill = ((width as f32) * ratio.clamp(0.0, 1.0)).round() as usize;
     let fill = fill.min(width);
